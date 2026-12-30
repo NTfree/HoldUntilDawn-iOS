@@ -1,0 +1,71 @@
+name: Build Hold Until Dawn IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout Xcode Project
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Fix Script & Tool Permissions (Windows -> macOS)
+        run: |
+          chmod +x MapFileParser.sh usymtool usymtoolarm64 || true
+          find . -name "*.sh" -exec sed -i '' 's/\r$//' {} + || true
+          find . -name "*.sh" -exec chmod +x {} + || true
+          find Il2CppOutputProject/IL2CPP/build -type f \( -name "il2cpp*" -o -name "bee_backend" \) -exec chmod +x {} + || true
+          ls -lh Frameworks/UnityRuntime.framework/UnityRuntime
+          file Frameworks/UnityRuntime.framework/UnityRuntime
+          if file Frameworks/UnityRuntime.framework/UnityRuntime | grep -qi "ASCII text"; then
+            echo "::error::UnityRuntime is an LFS pointer text file (Git LFS bandwidth quota exceeded or failed to download)!"
+            exit 1
+          fi
+
+      - name: Build Unsigned .app with Xcode
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Unity-iPhone.xcodeproj \
+            -scheme Unity-iPhone \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_ENTITLEMENTS="" \
+            ENABLE_BITCODE=NO \
+            ENABLE_USER_SCRIPT_SANDBOXING=NO 2>&1 | tee xcodebuild.log
+        continue-on-error: false
+
+      - name: Report Xcode Error Lines (On Failure)
+        if: failure()
+        run: |
+          echo "### Xcode Build Failure Details" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          grep -E "(error:|fatal error:|BUILD FAILED|Permission denied|not found|exit code)" xcodebuild.log | tail -n 40 | tee -a $GITHUB_STEP_SUMMARY | while IFS= read -r line; do
+            echo "::error::$line"
+          done
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Package HoldUntilDawn.ipa
+        run: |
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          echo "Found app: $APP_PATH"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r -y HoldUntilDawn.ipa Payload
+          ls -lh HoldUntilDawn.ipa
+
+      - name: Upload HoldUntilDawn.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: HoldUntilDawn-IPA
+          path: HoldUntilDawn.ipa
+          retention-days: 30

@@ -1,0 +1,5 @@
+build/
+Payload/
+*.ipa
+*_BurstDebugInformation_DoNotShip/
+.DS_Store
